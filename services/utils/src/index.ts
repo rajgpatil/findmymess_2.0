@@ -2,15 +2,31 @@ import express from "express";
 import dotenv from "dotenv";
 import cloudinary from "cloudinary";
 import cors from "cors";
+import axios from "axios";
 import uploadRoutes from "./routes/cloudinary.js";
 import paymentRoutes from "./routes/payment.js";
 import { connectRabbitMQ } from "./config/rabbitmq.js";
+import {
+  logger,
+  createHttpLoggingMiddleware,
+  registerProcessErrorHandlers,
+  attachAxiosTracing,
+} from "./logger/index.js";
 
 dotenv.config();
+
+// Register process crash and unhandled rejection safety handlers
+registerProcessErrorHandlers(logger);
+
+// Attach trace headers to outbound Axios calls
+attachAxiosTracing(axios, logger);
 
 connectRabbitMQ();
 
 const app = express();
+
+// Request logging middleware with trace context
+app.use(createHttpLoggingMiddleware(logger, "utils"));
 
 app.use(cors());
 
@@ -29,11 +45,16 @@ cloudinary.v2.config({
   api_secret: CLOUD_SECRET_KEY,
 });
 
+// Health check endpoint
+app.get("/health", (_req, res) => {
+  res.json({ status: "ok", service: "utils", uptime: process.uptime() });
+});
+
 app.use("/api", uploadRoutes);
 app.use("/api/payment", paymentRoutes);
 
 const PORT = process.env.PORT || 5002;
 
 app.listen(PORT, () => {
-  console.log(`Utils service is running on port ${PORT}`);
+  logger.info({ port: PORT, env: process.env.NODE_ENV || "development" }, `Utils service is running on port ${PORT}`);
 });

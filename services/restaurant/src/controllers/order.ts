@@ -8,6 +8,7 @@ import Order from "../models/Order.js";
 import Restaurant, { IRestaurant } from "../models/Restaurant.js";
 import { publishEvent } from "../config/order.publisher.js";
 import { publishEmailNotification } from "../config/email.publisher.js";
+import { logger } from "../logger/index.js";
 
 export const createOrder = TryCatch(async (req: AuthenticatedRequest, res) => {
   const user = req.user;
@@ -298,9 +299,9 @@ export const updateOrderStatus = TryCatch(
 
     // now assign riders
     if (status === "ready_for_rider") {
-      console.log(
+      logger.info(
+        { orderId: order._id },
         "Publishing Order ready for rider event for order",
-        order._id,
       );
 
       await publishEvent("ORDER_READY_FOR_RIDER", {
@@ -309,7 +310,7 @@ export const updateOrderStatus = TryCatch(
         location: restaurant.autoLocation,
       });
 
-      console.log("Event Published successfully");
+      logger.info({ orderId: order._id }, "ORDER_READY_FOR_RIDER event published successfully");
     }
 
     // const statusMap: Record<string, { title: string; message: string }> = {

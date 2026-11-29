@@ -1,4 +1,5 @@
 import { getChannel, NOTIFICATION_QUEUE } from "./rabbitmq.js";
+import { sendToQueueWithTrace, logger } from "../logger/index.js";
 
 export interface EmailNotificationEvent {
   idempotencyKey: string; // e.g. "order_65f1a2b3_status_accepted"
@@ -22,19 +23,27 @@ export const publishEmailNotification = async (
   try {
     const channel = getChannel();
     if (!channel) {
-      console.warn("⚠️ RabbitMQ channel not available for email notification");
+      logger.warn("RabbitMQ channel not available for email notification");
       return;
     }
 
-    channel.sendToQueue(
+    sendToQueueWithTrace(
+      channel,
       NOTIFICATION_QUEUE,
-      Buffer.from(JSON.stringify(event)),
+      event,
       { persistent: true },
+      logger,
     );
-    console.log(
-      `📨 Email event [${event.type}] published to queue for ${event.recipient.email}`,
+
+    logger.info(
+      {
+        eventType: event.type,
+        recipientEmail: event.recipient.email,
+        idempotencyKey: event.idempotencyKey,
+      },
+      `Email event [${event.type}] published to queue for ${event.recipient.email}`,
     );
   } catch (error) {
-    console.error("❌ Failed to publish email notification event:", error);
+    logger.error({ err: error, eventType: event.type }, "Failed to publish email notification event");
   }
 };

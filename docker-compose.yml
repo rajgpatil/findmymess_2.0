@@ -1,0 +1,238 @@
+services:
+  # ---------------------------------------------------------------------------
+  # Infrastructure: MongoDB & RabbitMQ
+  # ---------------------------------------------------------------------------
+  mongodb:
+    image: mongo:7.0
+    container_name: findmymess-mongodb
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - app-net
+
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    container_name: findmymess-rabbitmq
+    restart: unless-stopped
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-admin}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS:-admin123}
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - app-net
+
+  # ---------------------------------------------------------------------------
+  # Microservices
+  # ---------------------------------------------------------------------------
+  auth:
+    build:
+      context: ./services/auth
+      dockerfile: Dockerfile
+    container_name: findmymess-auth
+    restart: unless-stopped
+    ports:
+      - "5000:5000"
+    environment:
+      PORT: 5000
+      NODE_ENV: production
+      PINO_PRETTY: "false"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      MONGO_URI: ${MONGO_URI:-mongodb://mongodb:27017/findmymess-2}
+      JWT_SEC: ${JWT_SEC:-change-me-jwt-secret}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    networks:
+      - app-net
+      - logging-net
+
+  restaurant:
+    build:
+      context: ./services/restaurant
+      dockerfile: Dockerfile
+    container_name: findmymess-restaurant
+    restart: unless-stopped
+    ports:
+      - "5001:5001"
+    environment:
+      PORT: 5001
+      NODE_ENV: production
+      PINO_PRETTY: "false"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      MONGO_URI: ${MONGO_URI:-mongodb://mongodb:27017/findmymess-2}
+      JWT_SEC: ${JWT_SEC:-change-me-jwt-secret}
+      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:-change-me-internal-key}
+      UTILS_SERVICE: http://utils:5002
+      REALTIME_SERVICE: http://realtime:5004
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-admin}:${RABBITMQ_PASS:-admin123}@rabbitmq:5672
+      PAYMENT_QUEUE: ${PAYMENT_QUEUE:-payment_event}
+      RIDER_QUEUE: ${RIDER_QUEUE:-rider_queue}
+      ORDER_READY_QUEUE: ${ORDER_READY_QUEUE:-order_ready_queue}
+      NOTIFICATION_QUEUE: ${NOTIFICATION_QUEUE:-notification_email_queue}
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - app-net
+      - logging-net
+
+  utils:
+    build:
+      context: ./services/utils
+      dockerfile: Dockerfile
+    container_name: findmymess-utils
+    restart: unless-stopped
+    ports:
+      - "5002:5002"
+    environment:
+      PORT: 5002
+      NODE_ENV: production
+      PINO_PRETTY: "false"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      CLOUD_NAME: ${CLOUD_NAME:-placeholder}
+      CLOUD_API_KEY: ${CLOUD_API_KEY:-placeholder}
+      CLOUD_SECRET_KEY: ${CLOUD_SECRET_KEY:-placeholder}
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-rzp_test_placeholder}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-rzp_secret_placeholder}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-admin}:${RABBITMQ_PASS:-admin123}@rabbitmq:5672
+      PAYMENT_QUEUE: ${PAYMENT_QUEUE:-payment_event}
+      RESTAURANT_SERVICE: http://restaurant:5001
+      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:-change-me-internal-key}
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - app-net
+      - logging-net
+
+  realtime:
+    build:
+      context: ./services/realtime
+      dockerfile: Dockerfile
+    container_name: findmymess-realtime
+    restart: unless-stopped
+    ports:
+      - "5004:5004"
+    environment:
+      PORT: 5004
+      NODE_ENV: production
+      PINO_PRETTY: "false"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      JWT_SEC: ${JWT_SEC:-change-me-jwt-secret}
+      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:-change-me-internal-key}
+    networks:
+      - app-net
+      - logging-net
+
+  rider:
+    build:
+      context: ./services/rider
+      dockerfile: Dockerfile
+    container_name: findmymess-rider
+    restart: unless-stopped
+    ports:
+      - "5005:5005"
+    environment:
+      PORT: 5005
+      NODE_ENV: production
+      PINO_PRETTY: "false"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      MONGO_URI: ${MONGO_URI:-mongodb://mongodb:27017/findmymess-2}
+      JWT_SEC: ${JWT_SEC:-change-me-jwt-secret}
+      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:-change-me-internal-key}
+      UTILS_SERVICE: http://utils:5002
+      REALTIME_SERVICE: http://realtime:5004
+      RESTAURANT_SERVICE: http://restaurant:5001
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-admin}:${RABBITMQ_PASS:-admin123}@rabbitmq:5672
+      RIDER_QUEUE: ${RIDER_QUEUE:-rider_queue}
+      ORDER_READY_QUEUE: ${ORDER_READY_QUEUE:-order_ready_queue}
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - app-net
+      - logging-net
+
+  admin:
+    build:
+      context: ./services/admin
+      dockerfile: Dockerfile
+    container_name: findmymess-admin
+    restart: unless-stopped
+    ports:
+      - "5006:5006"
+    environment:
+      PORT: 5006
+      NODE_ENV: production
+      PINO_PRETTY: "false"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      MONGO_URI: ${MONGO_URI:-mongodb://mongodb:27017/findmymess-2}
+      DB_NAME: ${DB_NAME:-findmymess-2}
+      JWT_SEC: ${JWT_SEC:-change-me-jwt-secret}
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    networks:
+      - app-net
+      - logging-net
+
+  notification:
+    build:
+      context: ./services/notification
+      dockerfile: Dockerfile
+    container_name: findmymess-notification
+    restart: unless-stopped
+    ports:
+      - "5007:5007"
+    environment:
+      PORT: 5007
+      NODE_ENV: production
+      PINO_PRETTY: "false"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-admin}:${RABBITMQ_PASS:-admin123}@rabbitmq:5672
+      NOTIFICATION_QUEUE: ${NOTIFICATION_QUEUE:-notification_email_queue}
+      RESEND_API_KEY: ${RESEND_API_KEY:-re_dummy_key}
+      EMAIL_FROM: ${EMAIL_FROM:-FindMyMess <onboarding@resend.dev>}
+      RESEND_DEV_OVERRIDE_EMAIL: ${RESEND_DEV_OVERRIDE_EMAIL:-}
+      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:-change-me-internal-key}
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - app-net
+      - logging-net
+
+networks:
+  app-net:
+    driver: bridge
+  logging-net:
+    driver: bridge
+
+volumes:
+  mongo-data:
+  rabbitmq-data:

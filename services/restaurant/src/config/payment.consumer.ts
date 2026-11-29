@@ -4,18 +4,23 @@ import { getChannel } from "./rabbitmq.js";
 import Order from "../models/Order.js";
 import Restaurant from "../models/Restaurant.js";
 import { publishEmailNotification } from "./email.publisher.js";
+import { logger, wrapConsumer } from "../logger/index.js";
 
 export const startPaymentConsumer = async () => {
   const channel = getChannel();
-  channel.consume(process.env.PAYMENT_QUEUE!, async (msg) => {
-    if (!msg) return;
-    try {
+  const queueName = process.env.PAYMENT_QUEUE!;
+
+  channel.consume(
+    queueName,
+    wrapConsumer(channel, queueName, "restaurant", logger, async (msg, correlationId) => {
       const event = JSON.parse(msg.content.toString());
 
       if (event.type !== "PAYMENT_SUCCESS") {
+        logger.debug({ eventType: event.type, correlationId }, "Skipping non-PAYMENT_SUCCESS event");
         channel.ack(msg);
         return;
       }
+
       const { orderId } = event.data;
 
       const order = await Order.findOneAndUpdate(
@@ -34,26 +39,44 @@ export const startPaymentConsumer = async () => {
         },
         { new: true },
       );
+
       if (!order) {
+        logger.warn({ orderId, correlationId }, "Order not found or already paid; acknowledging message");
         channel.ack(msg);
         return;
       }
-      console.log("✅Order Placed:", order._id);
-      await axios.post(
-        `${process.env.REALTIME_SERVICE}/api/v1/internal/emit`,
+
+      logger.info(
         {
-          event: "order:new",
-          room: `restaurant:${order.restaurantId}`,
-          payload: {
-            orderId: order._id,
-          },
+          orderId: order._id,
+          restaurantId: order.restaurantId,
+          totalAmount: order.totalAmount,
+          correlationId,
         },
-        {
-          headers: {
-            "x-internal-key": process.env.INTERNAL_SERVICE_KEY,
-          },
-        },
+        "Order payment confirmed and marked as placed",
       );
+
+      // Emit realtime event to restaurant
+      try {
+        await axios.post(
+          `${process.env.REALTIME_SERVICE}/api/v1/internal/emit`,
+          {
+            event: "order:new",
+            room: `restaurant:${order.restaurantId}`,
+            payload: {
+              orderId: order._id,
+            },
+          },
+          {
+            headers: {
+              "x-internal-key": process.env.INTERNAL_SERVICE_KEY,
+            },
+          },
+        );
+        logger.debug({ orderId: order._id, correlationId }, "Emitted order:new event to realtime service");
+      } catch (err: any) {
+        logger.error({ err, orderId: order._id, correlationId }, "Failed to emit order:new to realtime service");
+      }
 
       // 1. Publish ORDER_CONFIRMATION notification event for customer
       if (order.customerEmail) {
@@ -115,7 +138,7 @@ export const startPaymentConsumer = async () => {
             );
           }
         } catch (lookupErr) {
-          console.warn("⚠️ Failed to look up restaurant owner details:", lookupErr);
+          logger.warn({ lookupErr, correlationId }, "Failed to look up restaurant owner details");
         }
       }
 
@@ -152,9 +175,6 @@ export const startPaymentConsumer = async () => {
       }
 
       channel.ack(msg);
-    } catch (err) {
-      console.error("❌ Payment consumer error:", err);
-      channel.ack(msg); // ack even on error to prevent the message being stuck unacked
-    }
-  });
+    }),
+  );
 };

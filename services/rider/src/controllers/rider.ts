@@ -3,6 +3,7 @@ import getBuffer from "../config/datauri.js";
 import { AuthenticatedRequest } from "../middlewares/isAuth.js";
 import TryCatch from "../middlewares/trycatch.js";
 import { Rider } from "../model/Rider.js";
+import { logger } from "../logger/index.js";
 
 export const addRiderProfile = TryCatch(
   async (req: AuthenticatedRequest, res) => {
@@ -301,9 +302,9 @@ export const updateOrderStatus = TryCatch(
         message: data.message,
       });
     } catch (error: any) {
-      console.log(error);
+      logger.error({ err: error, orderId }, "Failed to update order status by rider");
       res.status(500).json({
-        message: error.response.data.message,
+        message: error.response?.data?.message || "Failed to update order status",
       });
     }
   },

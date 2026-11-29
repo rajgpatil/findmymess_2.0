@@ -3,10 +3,17 @@ import axios from "axios";
 import { razorpay } from "../config/razorpay.js";
 import { publishPaymentSuccess } from "../config/payment.producer.js";
 import { verifyRazorpaySignature } from "../config/verifyRazorpay.js";
+import { logger } from "../logger/index.js";
 
 export const createRazorpayOrder = async (req: Request, res: Response) => {
   const { orderId } = req.body;
 
+  if (!orderId) {
+    logger.warn("createRazorpayOrder requested without orderId");
+    return res.status(400).json({ message: "orderId is required" });
+  }
+
+  logger.info({ orderId }, "Fetching order details for Razorpay order creation");
   const { data } = await axios.get(
     `${process.env.RESTAURANT_SERVICE}/api/order/payment/${orderId}`,
     {
@@ -22,6 +29,11 @@ export const createRazorpayOrder = async (req: Request, res: Response) => {
     receipt: orderId,
   });
 
+  logger.info(
+    { orderId, razorpayOrderId: razorpayOrder.id, amount: data.amount },
+    "Created Razorpay order successfully",
+  );
+
   res.json({
     razorpayOrderId: razorpayOrder.id,
     key: process.env.RAZORPAY_KEY_ID,
@@ -36,6 +48,8 @@ export const verifyRazorpayPayment = async (req: Request, res: Response) => {
     orderId,
   } = req.body;
 
+  logger.info({ orderId, razorpay_order_id, razorpay_payment_id }, "Verifying Razorpay payment");
+
   const isValid = verifyRazorpaySignature(
     razorpay_order_id,
     razorpay_payment_id,
@@ -43,10 +57,19 @@ export const verifyRazorpayPayment = async (req: Request, res: Response) => {
   );
 
   if (!isValid) {
+    logger.warn(
+      { orderId, razorpay_order_id, razorpay_payment_id },
+      "Razorpay payment signature verification failed",
+    );
     return res.status(400).json({
       message: "Payment verification failed",
     });
   }
+
+  logger.info(
+    { orderId, razorpay_payment_id },
+    "Razorpay payment verified; publishing payment success event",
+  );
 
   await publishPaymentSuccess({
     orderId,

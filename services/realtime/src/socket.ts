@@ -1,6 +1,7 @@
 import { Server } from "socket.io";
 import http from "http";
 import jwt from "jsonwebtoken";
+import { logger } from "./logger/index.js";
 
 let io: Server;
 
@@ -16,20 +17,30 @@ export const initSocket = (server: http.Server) => {
       const token = socket.handshake.auth?.token;
 
       if (!token) {
+        logger.warn(
+          { socketId: socket.id, ip: socket.handshake.address },
+          "Socket authentication rejected: No token provided",
+        );
         return next(new Error("Unauthorized"));
       }
 
       const decoded = jwt.verify(token, process.env.JWT_SEC!) as any;
 
       if (!decoded || !decoded.user) {
+        logger.warn(
+          { socketId: socket.id, ip: socket.handshake.address },
+          "Socket authentication rejected: Token payload missing user",
+        );
         return next(new Error("Unauthorized"));
       }
 
       socket.data.user = decoded.user;
-
       next();
-    } catch (error) {
-      console.log("❌ Socket auth failed: ", error);
+    } catch (error: any) {
+      logger.warn(
+        { socketId: socket.id, ip: socket.handshake.address, err: error?.message },
+        "Socket authentication failed: Invalid token",
+      );
       next(new Error("Unauthorized"));
     }
   });
@@ -38,6 +49,7 @@ export const initSocket = (server: http.Server) => {
     const user = socket.data.user;
 
     if (!user) {
+      logger.warn({ socketId: socket.id }, "Disconnecting socket without user session");
       socket.disconnect();
       return;
     }
@@ -50,11 +62,28 @@ export const initSocket = (server: http.Server) => {
       socket.join(`restaurant:${user.restaurantId}`);
     }
 
-    console.log(`User connected: ${userId}`);
-    console.log("Socket room: ", [...socket.rooms]);
+    logger.info(
+      {
+        socketId: socket.id,
+        userId,
+        restaurantId: user.restaurantId,
+        rooms: [...socket.rooms],
+      },
+      "Socket client connected and joined rooms",
+    );
 
-    socket.on("disconnect", () => {
-      console.log(`User disconnected:${userId}`);
+    socket.on("disconnect", (reason) => {
+      logger.info(
+        { socketId: socket.id, userId, reason },
+        "Socket client disconnected",
+      );
+    });
+
+    socket.on("error", (err) => {
+      logger.error(
+        { socketId: socket.id, userId, err },
+        "Socket connection error",
+      );
     });
   });
 

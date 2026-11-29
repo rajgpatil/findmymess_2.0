@@ -3,6 +3,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import ejs from "ejs";
 import { resend, EMAIL_FROM } from "../config/resend.js";
+import { logger } from "../logger/index.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -61,9 +62,11 @@ export const renderTemplate = async (
   const filePath = path.join(templatesDir, `${templateName}.ejs`);
 
   if (!fs.existsSync(filePath)) {
+    logger.error({ filePath, templateName }, "Email template file not found");
     throw new Error(`Email template not found: ${filePath}`);
   }
 
+  const startTime = Date.now();
   // Pass templatesDir so include('layout/header') can resolve properly
   const html = await ejs.renderFile(
     filePath,
@@ -77,6 +80,9 @@ export const renderTemplate = async (
       views: [templatesDir],
     },
   );
+
+  const durationMs = Date.now() - startTime;
+  logger.debug({ templateName, durationMs, htmlSizeBytes: html.length }, "EJS email template rendered successfully");
 
   return html;
 };
@@ -95,8 +101,9 @@ export const sendEmail = async ({
   // If in development and an override email is specified, redirect test emails
   const targetEmail = process.env.RESEND_DEV_OVERRIDE_EMAIL || to;
 
-  console.log(`🚀 Dispatching email via Resend to: ${targetEmail} | Subject: "${subject}"`);
+  logger.info({ targetEmail, subject }, "Dispatching email via Resend API");
 
+  const startTime = Date.now();
   const { data, error } = await resend.emails.send({
     from: EMAIL_FROM,
     to: [targetEmail],
@@ -104,15 +111,18 @@ export const sendEmail = async ({
     html,
   });
 
+  const durationMs = Date.now() - startTime;
+
   if (error) {
-    console.error("❌ Resend API returned error:", error);
+    logger.error({ err: error, targetEmail, subject, durationMs }, "Resend API returned error");
     throw new Error(`Resend Error: ${error.message}`);
   }
 
   if (!data || !data.id) {
+    logger.error({ targetEmail, durationMs }, "Resend response missing dispatch ID");
     throw new Error("Resend response missing dispatch ID");
   }
 
-  console.log(`✉️ Email successfully dispatched to ${targetEmail}. Resend ID: ${data.id}`);
+  logger.info({ targetEmail, resendId: data.id, durationMs }, "Email successfully dispatched via Resend");
   return { id: data.id };
 };

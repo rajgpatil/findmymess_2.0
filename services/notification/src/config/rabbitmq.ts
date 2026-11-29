@@ -1,6 +1,7 @@
 import dotenv from "dotenv";
 dotenv.config();
 import amqp from "amqplib";
+import { logger } from "../logger/index.js";
 
 let channel: amqp.Channel;
 
@@ -11,20 +12,27 @@ export const connectRabbitMQ = async (): Promise<amqp.Channel> => {
   const rabbitUrl =
     process.env.RABBITMQ_URL || "amqp://admin:admin123@localhost:5672";
 
-  const connection = await amqp.connect(rabbitUrl);
-  channel = await connection.createChannel();
+  try {
+    const connection = await amqp.connect(rabbitUrl);
+    channel = await connection.createChannel();
 
-  await channel.assertQueue(NOTIFICATION_QUEUE, {
-    durable: true,
-  });
+    await channel.assertQueue(NOTIFICATION_QUEUE, {
+      durable: true,
+    });
 
-  // Fair dispatch: prevent prefetching more than 5 messages at once
-  await channel.prefetch(5);
+    // Fair dispatch: prevent prefetching more than 5 messages at once
+    await channel.prefetch(5);
 
-  console.log("🐇 Connected to RabbitMQ (notification service)");
-  console.log(`📦 Queue asserted: ${NOTIFICATION_QUEUE}`);
+    logger.info(
+      { queue: NOTIFICATION_QUEUE, prefetch: 5 },
+      "Connected to RabbitMQ (notification service)",
+    );
 
-  return channel;
+    return channel;
+  } catch (err) {
+    logger.error({ err }, "Failed to connect to RabbitMQ (notification service)");
+    throw err;
+  }
 };
 
 export const getChannel = (): amqp.Channel => channel;

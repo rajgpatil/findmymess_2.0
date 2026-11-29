@@ -4,11 +4,22 @@ import dotenv from "dotenv";
 import { connectRabbitMQ } from "./config/rabbitmq.js";
 import { startEmailConsumer } from "./consumers/email.consumer.js";
 import { renderTemplate, sendEmail } from "./services/email.service.js";
+import {
+  logger,
+  createHttpLoggingMiddleware,
+  registerProcessErrorHandlers,
+} from "./logger/index.js";
 
 dotenv.config();
 
+// Register process crash and rejection safety handlers
+registerProcessErrorHandlers(logger);
+
 const app = express();
 const PORT = process.env.PORT || 5007;
+
+// Request logging middleware with trace context
+app.use(createHttpLoggingMiddleware(logger, "notification"));
 
 app.use(cors());
 app.use(express.json());
@@ -29,12 +40,14 @@ app.post("/api/notification/test", async (req: Request, res: Response) => {
   const isDev = process.env.NODE_ENV !== "production";
 
   if (!isDev && internalKey !== process.env.INTERNAL_SERVICE_KEY) {
+    logger.warn("Forbidden attempt to call /api/notification/test");
     return res.status(403).json({ message: "Forbidden" });
   }
 
   const { to, templateName, data, subject } = req.body;
 
   if (!to || !templateName) {
+    logger.warn("Missing 'to' or 'templateName' in test email endpoint");
     return res.status(400).json({
       message: "Both 'to' and 'templateName' are required.",
     });
@@ -52,13 +65,15 @@ app.post("/api/notification/test", async (req: Request, res: Response) => {
       html,
     });
 
+    logger.info({ to, templateName, resendId: result.id }, "Test email dispatched successfully");
+
     res.json({
       success: true,
       message: "Test email dispatched successfully",
       resendId: result.id,
     });
   } catch (err: any) {
-    console.error("❌ Test email dispatch error:", err);
+    logger.error({ err, to, templateName }, "Test email dispatch error");
     res.status(500).json({
       success: false,
       error: err?.message || "Failed to dispatch email",
@@ -68,7 +83,7 @@ app.post("/api/notification/test", async (req: Request, res: Response) => {
 
 const startServer = async () => {
   try {
-    console.log("🚀 Starting Notification Microservice...");
+    logger.info("Starting Notification Microservice...");
 
     // Connect to RabbitMQ
     await connectRabbitMQ();
@@ -77,10 +92,10 @@ const startServer = async () => {
     await startEmailConsumer();
 
     app.listen(PORT, () => {
-      console.log(`⚡ Notification Service listening on ${PORT}`);
+      logger.info({ port: PORT, env: process.env.NODE_ENV || "development" }, `Notification Service listening on ${PORT}`);
     });
   } catch (error) {
-    console.error("❌ Notification Service startup failed:", error);
+    logger.fatal({ err: error }, "Notification Service startup failed");
     process.exit(1);
   }
 };

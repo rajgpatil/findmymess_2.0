@@ -1,4 +1,5 @@
 import { getChannel } from "./rabbitmq.js";
+import { sendToQueueWithTrace, logger } from "../logger/index.js";
 
 export const publishPaymentSuccess = async (payload: {
   orderId: string;
@@ -6,15 +7,19 @@ export const publishPaymentSuccess = async (payload: {
   provider: "razorpay" | "stripe";
 }) => {
   const channel = getChannel();
+  if (!channel) {
+    logger.error("RabbitMQ channel not available for publishing payment success");
+    return;
+  }
 
-  channel.sendToQueue(
+  sendToQueueWithTrace(
+    channel,
     process.env.PAYMENT_QUEUE!,
-    Buffer.from(
-      JSON.stringify({
-        type: "PAYMENT_SUCCESS",
-        data: payload,
-      }),
-    ),
+    {
+      type: "PAYMENT_SUCCESS",
+      data: payload,
+    },
     { persistent: true },
+    logger,
   );
 };

@@ -1,5 +1,6 @@
 .env
 services/auth/node_modules/*
+services/auth/package-lock.json
 services/auth/dist/*
 services/auth/build/*
 services/restaurant/node_modules/*
@@ -15,6 +16,11 @@ services/admin/dist/*
 services/admin/package-lock.json
 services/notification/node_modules/*
 services/notification/dist/*
+services/shared/logger/node_modules/*
+services/shared/logger/dist/*
+services/shared/logger/package-lock.json
 Theme/*
 Implementation.md
 email_implementation_plan.md
+structured_logging_implementation_plan.md
+docker_containerization_implementation_plan.md

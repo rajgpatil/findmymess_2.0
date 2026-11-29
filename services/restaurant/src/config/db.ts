@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { logger } from "../logger/index.js";
 
 const connectDB = async () => {
   try {
@@ -6,9 +7,9 @@ const connectDB = async () => {
       dbName: "findmymess-2",
     });
 
-    console.log("connected to mongodb");
+    logger.info({ db: "findmymess-2" }, "Connected to MongoDB (restaurant service)");
   } catch (error) {
-    console.log(error);
+    logger.error({ err: error }, "Failed to connect to MongoDB (restaurant service)");
   }
 };
 
